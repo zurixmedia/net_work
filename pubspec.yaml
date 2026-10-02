@@ -1,6 +1,6 @@
 name: net_work
 description: "A hands-on Flutter learning project for network performance by location."
-publish_to: 'none'
+publish_to: "none"
 version: 0.1.0+1
 
 environment:
