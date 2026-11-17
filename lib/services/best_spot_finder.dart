@@ -1,0 +1,121 @@
+import 'dart:math';
+import 'package:flutter/material.dart';
+import '../models/speed_sample.dart';
+
+class BestSpotResult {
+  final Offset location;
+  final double averageMbps;
+  final double averageLatencyMs;
+  final int sampleCount;
+  final double score;
+
+  const BestSpotResult({
+    required this.location,
+    required this.averageMbps,
+    required this.averageLatencyMs,
+    required this.sampleCount,
+    required this.score,
+  });
+}
+
+class BestSpotFinder {
+  static const double clusterRadiusMeters = 1.2;
+
+  /// Finds the best spot from recorded samples, weighting toward spots
+  /// with multiple consistent samples.
+  static BestSpotResult? findBestSpot(List<SpeedSample> samples) {
+    if (samples.isEmpty) return null;
+    if (samples.length == 1) {
+      final s = samples.first;
+      return BestSpotResult(
+        location: Offset(s.x, s.y),
+        averageMbps: s.mbps,
+        averageLatencyMs: s.latencyMs,
+        sampleCount: 1,
+        score: s.mbps,
+      );
+    }
+
+    // Cluster points within clusterRadiusMeters
+    final List<List<SpeedSample>> clusters = [];
+
+    for (final sample in samples) {
+      bool addedToExisting = false;
+      for (final cluster in clusters) {
+        // Check distance to cluster centroid
+        final centroidX =
+            cluster.map((e) => e.x).reduce((a, b) => a + b) / cluster.length;
+        final centroidY =
+            cluster.map((e) => e.y).reduce((a, b) => a + b) / cluster.length;
+        final dist = sqrt(
+            pow(sample.x - centroidX, 2) + pow(sample.y - centroidY, 2));
+
+        if (dist <= clusterRadiusMeters) {
+          cluster.add(sample);
+          addedToExisting = true;
+          break;
+        }
+      }
+
+      if (!addedToExisting) {
+        clusters.add([sample]);
+      }
+    }
+
+    BestSpotResult? best;
+    double highestScore = -1.0;
+
+    for (final cluster in clusters) {
+      final count = cluster.length;
+      final sumMbps = cluster.fold<double>(0.0, (sum, s) => sum + s.mbps);
+      final sumLatency =
+          cluster.fold<double>(0.0, (sum, s) => sum + s.latencyMs);
+      final avgMbps = sumMbps / count;
+      final avgLatency = sumLatency / count;
+
+      final avgX = cluster.fold<double>(0.0, (sum, s) => sum + s.x) / count;
+      final avgY = cluster.fold<double>(0.0, (sum, s) => sum + s.y) / count;
+
+      // Weight multiplier: rewards spots that have multiple samples (up to +50% bonus)
+      // score = avgMbps * (1 + 0.12 * min(count - 1, 4))
+      final confidenceBonus = 1.0 + (0.12 * min(count - 1, 4));
+      final score = avgMbps * confidenceBonus;
+
+      if (score > highestScore) {
+        highestScore = score;
+        best = BestSpotResult(
+          location: Offset(avgX, avgY),
+          averageMbps: avgMbps,
+          averageLatencyMs: avgLatency,
+          sampleCount: count,
+          score: score,
+        );
+      }
+    }
+
+    return best;
+  }
+
+  /// Calculates distance in meters between two coordinates
+  static double distanceMeters(Offset from, Offset to) {
+    return sqrt(pow(to.dx - from.dx, 2) + pow(to.dy - from.dy, 2));
+  }
+
+  /// Calculates geographic bearing from 'from' to 'to' in degrees (0 = North, 90 = East)
+  static double bearingDegrees(Offset from, Offset to) {
+    final dx = to.dx - from.dx;
+    final dy = to.dy - from.dy;
+    // dx is East, dy is North
+    final rad = atan2(dx, dy);
+    var deg = rad * (180.0 / pi);
+    return (deg % 360 + 360) % 360;
+  }
+
+  /// Returns the relative angle (-180..+180 or 0..360) from current heading to target bearing
+  /// 0° means target is directly straight ahead.
+  static double relativeAngleDegrees(double currentHeading, double targetBearing) {
+    var diff = (targetBearing - currentHeading) % 360;
+    if (diff < 0) diff += 360;
+    return diff;
+  }
+}
