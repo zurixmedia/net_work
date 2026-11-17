@@ -19,7 +19,6 @@ class _ResultScreenState extends State<ResultScreen> {
   @override
   void initState() {
     super.initState();
-    // Enable live tracking for guidance if in guide mode
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = context.read<ScanProvider>();
       if (_isGuideMode) {
@@ -110,6 +109,8 @@ class _ResultScreenState extends State<ResultScreen> {
     double avgLatency,
     bool isDark,
   ) {
+    final settings = provider.settings;
+
     return Column(
       children: [
         // Best Spot Banner
@@ -213,10 +214,10 @@ class _ResultScreenState extends State<ResultScreen> {
                   samples: provider.samples,
                   currentPosition: pdrState.position,
                   currentHeading: pdrState.headingDegrees,
-                  bestSpot: bestSpot?.location,
-                  isGuideMode: false,
+                  targetSpot: bestSpot?.location,
+                  isTargetStrong: bestSpot?.isStrong ?? false,
+                  settings: settings,
                   isDark: isDark,
-                  stepLength: provider.settings.stepLengthMeters,
                 ),
                 child: const SizedBox.expand(),
               ),
@@ -230,11 +231,14 @@ class _ResultScreenState extends State<ResultScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              _buildLegendDot(const Color(0xFFEF4444), 'Slow (<15M)'),
+              _buildLegendDot(const Color(0xFFEF4444),
+                  'Weak (<${settings.weakThresholdMbps.toStringAsFixed(0)}M)'),
               const SizedBox(width: 16),
-              _buildLegendDot(const Color(0xFFF59E0B), 'Medium'),
+              _buildLegendDot(const Color(0xFFF59E0B),
+                  'OK (${settings.weakThresholdMbps.toStringAsFixed(0)}-${settings.strongThresholdMbps.toStringAsFixed(0)}M)'),
               const SizedBox(width: 16),
-              _buildLegendDot(const Color(0xFF10B981), 'Fast (>45M)'),
+              _buildLegendDot(const Color(0xFF10B981),
+                  'Strong (≥${settings.strongThresholdMbps.toStringAsFixed(0)}M)'),
             ],
           ),
         ),
@@ -320,6 +324,8 @@ class _ResultScreenState extends State<ResultScreen> {
     dynamic pdrState,
     bool isDark,
   ) {
+    final settings = provider.settings;
+
     return Column(
       children: [
         // Mode switch header
@@ -362,10 +368,8 @@ class _ResultScreenState extends State<ResultScreen> {
           child: GuidanceArrow(
             userPosition: pdrState.position,
             currentHeading: pdrState.headingDegrees,
-            bestSpot: bestSpot.location,
-            bestSpotMbps: bestSpot.averageMbps,
-            bestSpotLatency: bestSpot.averageLatencyMs,
-            formatDistance: provider.settings.formatDistance,
+            targetSpot: provider.targetSpot ?? bestSpot,
+            formatDistance: settings.formatDistance,
             isDark: isDark,
           ),
         ),
@@ -392,15 +396,15 @@ class _ResultScreenState extends State<ResultScreen> {
                       samples: provider.samples,
                       currentPosition: pdrState.position,
                       currentHeading: pdrState.headingDegrees,
-                      bestSpot: bestSpot.location,
-                      isGuideMode: true,
+                      targetSpot: (provider.targetSpot ?? bestSpot).location,
+                      isTargetStrong:
+                          (provider.targetSpot ?? bestSpot).isStrong,
+                      settings: settings,
                       isDark: isDark,
-                      stepLength: provider.settings.stepLengthMeters,
                     ),
                     child: const SizedBox.expand(),
                   ),
                 ),
-                // Simulator step button for testing guidance on desktop
                 Positioned(
                   right: 16,
                   bottom: 16,
@@ -410,8 +414,9 @@ class _ResultScreenState extends State<ResultScreen> {
                     foregroundColor: Colors.white,
                     tooltip: 'Step Toward Target',
                     onPressed: () {
+                      final target = (provider.targetSpot ?? bestSpot).location;
                       final bearing = BestSpotFinder.bearingDegrees(
-                          pdrState.position, bestSpot.location);
+                          pdrState.position, target);
                       provider.simulateStep(headingDegrees: bearing);
                     },
                     child: const Icon(Icons.directions_walk_rounded),
@@ -430,8 +435,8 @@ class _ResultScreenState extends State<ResultScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 10,
-          height: 10,
+          width: 9,
+          height: 9,
           decoration: BoxDecoration(
             color: color,
             shape: BoxShape.circle,

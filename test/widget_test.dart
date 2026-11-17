@@ -14,24 +14,15 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Model Tests', () {
-    test('SpeedSample normalizedScore and qualityColor calculation', () {
-      final slow = SpeedSample(
-        x: 0,
-        y: 0,
-        mbps: 5.0,
-        latencyMs: 120,
-        timestamp: DateTime.now(),
+    test('SpeedTier thresholds and sample tier detection', () {
+      const settings = AppSettings(
+        weakThresholdMbps: 10.0,
+        strongThresholdMbps: 25.0,
       );
-      expect(slow.normalizedScore, lessThan(0.4));
 
-      final fast = SpeedSample(
-        x: 1,
-        y: 1,
-        mbps: 80.0,
-        latencyMs: 15,
-        timestamp: DateTime.now(),
-      );
-      expect(fast.normalizedScore, greaterThan(0.7));
+      expect(settings.getTier(5.0), SpeedTier.weak);
+      expect(settings.getTier(18.0), SpeedTier.ok);
+      expect(settings.getTier(45.0), SpeedTier.strong);
     });
 
     test('AppSettings units formatting', () {
@@ -67,40 +58,48 @@ void main() {
   });
 
   group('Best Spot Finder Tests', () {
-    test('Selects highest weighted cluster spot', () {
+    test('findTargetSpot picks nearest Strong spot when available', () {
+      const settings = AppSettings(
+        weakThresholdMbps: 10.0,
+        strongThresholdMbps: 25.0,
+      );
+
       final samples = [
         SpeedSample(
           x: 0.0,
           y: 0.0,
-          mbps: 10.0,
-          latencyMs: 80,
+          mbps: 8.0,
+          latencyMs: 90,
           timestamp: DateTime.now(),
         ),
-        // Cluster at (3, 3) with multiple high samples
+        // Strong spot at (2, 2)
         SpeedSample(
-          x: 3.0,
-          y: 3.0,
-          mbps: 75.0,
-          latencyMs: 18,
+          x: 2.0,
+          y: 2.0,
+          mbps: 35.0,
+          latencyMs: 20,
           timestamp: DateTime.now(),
         ),
+        // Even stronger spot farther away at (10, 10)
         SpeedSample(
-          x: 3.1,
-          y: 3.0,
-          mbps: 80.0,
-          latencyMs: 16,
+          x: 10.0,
+          y: 10.0,
+          mbps: 70.0,
+          latencyMs: 15,
           timestamp: DateTime.now(),
         ),
       ];
 
-      final best = BestSpotFinder.findBestSpot(samples);
-      expect(best, isNotNull);
-      expect(best!.averageMbps, closeTo(77.5, 0.5));
-      expect(best.location.dx, closeTo(3.05, 0.1));
-      expect(best.location.dy, closeTo(3.0, 0.1));
-
-      final dist = BestSpotFinder.distanceMeters(Offset.zero, best.location);
-      expect(dist, greaterThan(4.0));
+      final target = BestSpotFinder.findTargetSpot(
+        samples,
+        Offset.zero,
+        settings,
+      );
+      expect(target, isNotNull);
+      expect(target!.isStrong, true);
+      // Nearest strong spot to (0,0) is (2,2)
+      expect(target.location.dx, closeTo(2.0, 0.1));
+      expect(target.location.dy, closeTo(2.0, 0.1));
     });
   });
 
