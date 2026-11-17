@@ -1,127 +1,86 @@
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+import 'screens/home_screen.dart';
+import 'services/pdr_service.dart';
+import 'services/scan_provider.dart';
+import 'services/speed_service.dart';
+import 'services/storage_service.dart';
 
-void main() {
-  runApp(const NetworkFinderApp());
-}
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
 
-class NetworkFinderApp extends StatelessWidget {
-  const NetworkFinderApp({super.key});
+  // Set preferred orientation to portrait for accurate heading & walking navigation
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+  ]);
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Network Finder',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF176B67),
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF5F7F6),
-      ),
-      home: const HomeScreen(),
-    );
-  }
-}
+  final storageService = await StorageService.init();
+  final pdrService = PdrService();
+  final speedService = SpeedService();
 
-class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Network Finder'),
-        centerTitle: false,
-        backgroundColor: const Color(0xFFF5F7F6),
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 24),
-
-              const Text(
-                'Find your best connection.',
-                style: TextStyle(
-                  fontSize: 30,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              const Text(
-                'Discover where your network performs best '
-                'as you move around.',
-                style: TextStyle(
-                  fontSize: 16,
-                  color: Colors.black54,
-                  height: 1.5,
-                ),
-              ),
-
-              const SizedBox(height: 32),
-
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: const Color(0xFFE0E8E5),
-                  ),
-                ),
-                child: const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.wifi_find,
-                      size: 36,
-                      color: Color(0xFF176B67),
-                    ),
-                    SizedBox(height: 16),
-                    Text(
-                      'Ready to explore?',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    SizedBox(height: 8),
-                    Text(
-                      'Your network measurements will appear here '
-                      'once scanning is implemented.',
-                      style: TextStyle(
-                        color: Colors.black54,
-                        height: 1.5,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const Spacer(),
-
-              SizedBox(
-                width: double.infinity,
-                height: 54,
-                child: FilledButton.icon(
-                  onPressed: () {},
-                  icon: const Icon(Icons.radar),
-                  label: const Text('Start scanning'),
-                ),
-              ),
-
-              const SizedBox(height: 16),
-            ],
+  runApp(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider(
+          create: (_) => ScanProvider(
+            storageService: storageService,
+            pdrService: pdrService,
+            speedService: speedService,
           ),
         ),
+      ],
+      child: const NetworkApp(),
+    ),
+  );
+}
+
+class NetworkApp extends StatelessWidget {
+  const NetworkApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<ScanProvider>();
+    final isDark = provider.settings.isDarkMode;
+
+    return MaterialApp(
+      title: 'Network',
+      debugShowCheckedModeBanner: false,
+      themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
+      theme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.light,
+        scaffoldBackgroundColor: const Color(0xFFF8FAFC),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF2563EB),
+          brightness: Brightness.light,
+          primary: const Color(0xFF2563EB),
+          surface: Colors.white,
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFFF8FAFC),
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+        ),
       ),
+      darkTheme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF0F172A),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF3B82F6),
+          brightness: Brightness.dark,
+          primary: const Color(0xFF3B82F6),
+          surface: const Color(0xFF1E293B),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF0F172A),
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+        ),
+      ),
+      home: const HomeScreen(),
     );
   }
 }
