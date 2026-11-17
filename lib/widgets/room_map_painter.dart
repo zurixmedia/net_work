@@ -1,37 +1,40 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import '../models/app_settings.dart';
 import '../models/speed_sample.dart';
 
 class RoomMapPainter extends CustomPainter {
   final List<Offset> path;
   final List<SpeedSample> samples;
-  final Offset currentPosition;
-  final double currentHeading;
-  final Offset? bestSpot;
-  final bool isGuideMode;
+  final Offset currentPosition; // smoothly interpolated
+  final double currentHeading; // smoothly filtered
+  final Offset? targetSpot;
+  final bool isTargetStrong;
+  final double pulseValue; // 0.0 to 1.0 for soft pulsing glow
+  final AppSettings settings;
   final bool isDark;
-  final double stepLength;
 
   RoomMapPainter({
     required this.path,
     required this.samples,
     required this.currentPosition,
     required this.currentHeading,
-    this.bestSpot,
-    this.isGuideMode = false,
+    this.targetSpot,
+    this.isTargetStrong = false,
+    this.pulseValue = 0.0,
+    required this.settings,
     this.isDark = true,
-    this.stepLength = 0.70,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 0 || size.height <= 0) return;
 
-    // 1. Calculate bounding box in meters
-    double minX = 0.0;
-    double maxX = 0.0;
-    double minY = 0.0;
-    double maxY = 0.0;
+    // 1. Auto-pan & Auto-zoom: calculate bounds in meters
+    double minX = currentPosition.dx;
+    double maxX = currentPosition.dx;
+    double minY = currentPosition.dy;
+    double maxY = currentPosition.dy;
 
     void expandWith(Offset p) {
       if (p.dx < minX) minX = p.dx;
@@ -40,92 +43,139 @@ class RoomMapPainter extends CustomPainter {
       if (p.dy > maxY) maxY = p.dy;
     }
 
-    expandWith(currentPosition);
+    expandWith(Offset.zero);
     for (final p in path) {
       expandWith(p);
     }
     for (final s in samples) {
       expandWith(Offset(s.x, s.y));
     }
-    if (bestSpot != null) {
-      expandWith(bestSpot!);
+    if (targetSpot != null) {
+      expandWith(targetSpot!);
     }
 
-    // Minimum visible room bounds: 6m x 6m around center
-    final spanX = max(maxX - minX + 3.0, 6.0);
-    final spanY = max(maxY - minY + 3.0, 6.0);
+    // Keep minimum room view size of 5.0m x 5.0m with 1.8m margin
+    final spanX = max(maxX - minX + 3.6, 5.0);
+    final spanY = max(maxY - minY + 3.6, 5.0);
 
     final centerX = (minX + maxX) / 2.0;
     final centerY = (minY + maxY) / 2.0;
 
-    // Scale in pixels per meter (with padding)
-    final scale = min((size.width - 48.0) / spanX, (size.height - 48.0) / spanY);
+    // Fixed scale (pixels per meter)
+    final scale = min((size.width - 56.0) / spanX, (size.height - 56.0) / spanY);
 
-    // Convert meter coordinates (X East, Y North) to canvas coordinates (X right, Y down)
+    // North-up fixed coordinate mapping:
+    // X is East (screen X right), Y is North (screen Y up)
     Offset toCanvas(Offset meterPos) {
       final dx = size.width / 2.0 + (meterPos.dx - centerX) * scale;
-      final dy = size.height / 2.0 - (meterPos.dy - centerY) * scale; // invert Y for canvas
+      final dy = size.height / 2.0 - (meterPos.dy - centerY) * scale;
       return Offset(dx, dy);
     }
 
-    // 2. Draw 1-meter grid
+    // 2. Subtle 1-meter floor grid
     _drawGrid(canvas, size, centerX, centerY, scale);
 
-    // 3. Draw Heatmap (blended colored blobs)
+    // 3. Fading trail showing walked path
+    _drawFadingTrail(canvas, toCanvas);
+
+    // 4. Heatmap: weak (no glow), ok (faint amber glow), strong (bright green pulse)
     _drawHeatmap(canvas, toCanvas, scale);
 
-    // 4. Draw Walked Path
-    _drawPath(canvas, toCanvas);
+    // 5. Origin start marker (0,0)
+    _drawOriginMarker(canvas, toCanvas(Offset.zero));
 
-    // 5. Draw Start Point
-    final startCanvasPos = toCanvas(Offset.zero);
-    final startPaint = Paint()
-      ..color = isDark ? Colors.white38 : Colors.black26
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-    canvas.drawCircle(startCanvasPos, 5.0, startPaint);
-    canvas.drawCircle(
-      startCanvasPos,
-      2.0,
-      Paint()..color = isDark ? Colors.white70 : Colors.black54,
-    );
-
-    // 6. Draw Best Spot (if present)
-    if (bestSpot != null) {
-      _drawBestSpot(canvas, toCanvas(bestSpot!));
+    // 6. Target / Best Spot marker
+    if (targetSpot != null) {
+      _drawTargetSpot(canvas, toCanvas(targetSpot!));
     }
 
-    // 7. Draw Guidance Line (if in Guide Mode)
-    if (isGuideMode && bestSpot != null) {
-      _drawGuidanceLine(canvas, toCanvas(currentPosition), toCanvas(bestSpot!));
-    }
-
-    // 8. Draw Live User Marker with Heading Cone
+    // 7. Live User Marker with smooth heading arrow
     _drawUserMarker(canvas, toCanvas(currentPosition), currentHeading, scale);
   }
 
   void _drawGrid(Canvas canvas, Size size, double cx, double cy, double scale) {
     final gridPaint = Paint()
-      ..color = isDark ? const Color(0x15FFFFFF) : const Color(0x10000000)
+      ..color = isDark ? const Color(0x15FFFFFF) : const Color(0x0E000000)
       ..strokeWidth = 1.0;
 
-    // Draw meter intervals around center
-    final startMeterX = (cx - 15).floorToDouble();
-    final endMeterX = (cx + 15).ceilToDouble();
-    for (double mx = startMeterX; mx <= endMeterX; mx += 1.0) {
+    final startX = (cx - 20).floorToDouble();
+    final endX = (cx + 20).ceilToDouble();
+    for (double mx = startX; mx <= endX; mx += 1.0) {
       final x = size.width / 2.0 + (mx - cx) * scale;
       if (x >= 0 && x <= size.width) {
         canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
       }
     }
 
-    final startMeterY = (cy - 15).floorToDouble();
-    final endMeterY = (cy + 15).ceilToDouble();
-    for (double my = startMeterY; my <= endMeterY; my += 1.0) {
+    final startY = (cy - 20).floorToDouble();
+    final endY = (cy + 20).ceilToDouble();
+    for (double my = startY; my <= endY; my += 1.0) {
       final y = size.height / 2.0 - (my - cy) * scale;
       if (y >= 0 && y <= size.height) {
         canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
       }
+    }
+
+    // Subtle North indicator arrow in top-left
+    _drawNorthCompass(canvas);
+  }
+
+  void _drawNorthCompass(Canvas canvas) {
+    const origin = Offset(28, 28);
+    final paint = Paint()
+      ..color = isDark ? Colors.white54 : Colors.black45
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+
+    // Up arrow
+    canvas.drawLine(origin, const Offset(28, 12), paint);
+    canvas.drawLine(const Offset(28, 12), const Offset(24, 18), paint);
+    canvas.drawLine(const Offset(28, 12), const Offset(32, 18), paint);
+
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: 'N',
+        style: TextStyle(
+          color: isDark ? Colors.white60 : Colors.black54,
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    textPainter.paint(canvas, const Offset(24, 30));
+  }
+
+  void _drawFadingTrail(Canvas canvas, Offset Function(Offset) toCanvas) {
+    if (path.length < 2) return;
+
+    final totalPoints = path.length;
+    for (int i = 0; i < totalPoints - 1; i++) {
+      final p1 = toCanvas(path[i]);
+      final p2 = toCanvas(path[i + 1]);
+
+      // Newer segments are more opaque, older fade out
+      final fraction = (i + 1) / totalPoints;
+      final alpha = (0.12 + 0.65 * fraction).clamp(0.0, 1.0);
+
+      final trailPaint = Paint()
+        ..color = (isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB))
+            .withValues(alpha: alpha)
+        ..strokeWidth = 2.0
+        ..strokeCap = StrokeCap.round;
+
+      canvas.drawLine(p1, p2, trailPaint);
+    }
+
+    // Connect last path point to current animated position
+    if (path.isNotEmpty) {
+      final lastP = toCanvas(path.last);
+      final currP = toCanvas(currentPosition);
+      final activePaint = Paint()
+        ..color = const Color(0xFF3B82F6).withValues(alpha: 0.85)
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(lastP, currP, activePaint);
     }
   }
 
@@ -133,123 +183,125 @@ class RoomMapPainter extends CustomPainter {
       Canvas canvas, Offset Function(Offset) toCanvas, double scale) {
     if (samples.isEmpty) return;
 
-    // Radius of heat influence around each sample (e.g. 1.3 meters in pixels)
-    final blobRadiusPx = max(1.3 * scale, 32.0);
-
-    // Use a separate layer with blend mode for smooth thermal blending
-    canvas.saveLayer(null, Paint());
+    // Small, controlled glow radius (must never cover whole map):
+    // 0.8 meters radius in pixels, clamped between 20px and 38px
+    final glowRadiusPx = (0.80 * scale).clamp(20.0, 38.0);
 
     for (final sample in samples) {
       final cPos = toCanvas(Offset(sample.x, sample.y));
-      final color = sample.qualityColor;
+      final tier = sample.getTier(settings);
 
-      final gradient = RadialGradient(
-        colors: [
-          color.withValues(alpha: 0.70),
-          color.withValues(alpha: 0.40),
-          color.withValues(alpha: 0.12),
-          color.withValues(alpha: 0.0),
-        ],
-        stops: const [0.0, 0.4, 0.75, 1.0],
-      );
+      switch (tier) {
+        case SpeedTier.weak:
+          // Weak areas: NO GLOW, just a small gray/red dot
+          final dotPaint = Paint()
+            ..color = isDark ? const Color(0xFFEF4444).withValues(alpha: 0.85) : const Color(0xFFDC2626)
+            ..style = PaintingStyle.fill;
+          canvas.drawCircle(cPos, 3.2, dotPaint);
+          break;
 
-      final paint = Paint()
-        ..shader = gradient.createShader(
-          Rect.fromCircle(center: cPos, radius: blobRadiusPx),
-        )
-        ..blendMode = BlendMode.screen;
+        case SpeedTier.ok:
+          // OK: faint amber glow
+          final okGradient = RadialGradient(
+            colors: [
+              const Color(0xFFF59E0B).withValues(alpha: 0.35),
+              const Color(0xFFF59E0B).withValues(alpha: 0.10),
+              const Color(0xFFF59E0B).withValues(alpha: 0.0),
+            ],
+            stops: const [0.0, 0.5, 1.0],
+          );
+          final okPaint = Paint()
+            ..shader = okGradient.createShader(
+              Rect.fromCircle(center: cPos, radius: glowRadiusPx),
+            );
+          canvas.drawCircle(cPos, glowRadiusPx, okPaint);
 
-      canvas.drawCircle(cPos, blobRadiusPx, paint);
-    }
+          // Center dot
+          canvas.drawCircle(
+            cPos,
+            3.8,
+            Paint()..color = const Color(0xFFF59E0B),
+          );
+          break;
 
-    canvas.restore();
+        case SpeedTier.strong:
+          // Strong: bright green glow with soft pulse
+          final pulseExpansion = 1.0 + (0.12 * sin(pulseValue * 2 * pi));
+          final strongRadius = glowRadiusPx * pulseExpansion;
+          final pulseAlpha = (0.65 + 0.15 * sin(pulseValue * 2 * pi)).clamp(0.0, 1.0);
 
-    // Draw small crisp dot at each sample center
-    for (final sample in samples) {
-      final cPos = toCanvas(Offset(sample.x, sample.y));
-      final centerPaint = Paint()
-        ..color = sample.qualityColor.withValues(alpha: 0.95)
-        ..style = PaintingStyle.fill;
-      canvas.drawCircle(cPos, 3.5, centerPaint);
+          final strongGradient = RadialGradient(
+            colors: [
+              const Color(0xFF10B981).withValues(alpha: pulseAlpha),
+              const Color(0xFF10B981).withValues(alpha: 0.25),
+              const Color(0xFF10B981).withValues(alpha: 0.0),
+            ],
+            stops: const [0.0, 0.45, 1.0],
+          );
+          final strongPaint = Paint()
+            ..shader = strongGradient.createShader(
+              Rect.fromCircle(center: cPos, radius: strongRadius),
+            );
+          canvas.drawCircle(cPos, strongRadius, strongPaint);
+
+          // Center bright badge
+          canvas.drawCircle(
+            cPos,
+            4.5,
+            Paint()..color = const Color(0xFF10B981),
+          );
+          canvas.drawCircle(
+            cPos,
+            1.8,
+            Paint()..color = Colors.white,
+          );
+          break;
+      }
     }
   }
 
-  void _drawPath(Canvas canvas, Offset Function(Offset) toCanvas) {
-    if (path.length < 2) return;
-
-    final pathPaint = Paint()
-      ..color = isDark ? const Color(0x6660A5FA) : const Color(0x772563EB)
-      ..strokeWidth = 2.5
+  void _drawOriginMarker(Canvas canvas, Offset pos) {
+    final borderPaint = Paint()
+      ..color = isDark ? Colors.white30 : Colors.black26
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final flutterPath = Path();
-    flutterPath.moveTo(toCanvas(path.first).dx, toCanvas(path.first).dy);
-
-    for (int i = 1; i < path.length; i++) {
-      final pt = toCanvas(path[i]);
-      flutterPath.lineTo(pt.dx, pt.dy);
-    }
-
-    canvas.drawPath(flutterPath, pathPaint);
+      ..strokeWidth = 1.5;
+    canvas.drawCircle(pos, 5.0, borderPaint);
+    canvas.drawCircle(
+      pos,
+      2.0,
+      Paint()..color = isDark ? Colors.white60 : Colors.black45,
+    );
   }
 
-  void _drawBestSpot(Canvas canvas, Offset pos) {
-    // Outer pulsing ring
-    final ringPaint = Paint()
-      ..color = const Color(0xFF10B981).withValues(alpha: 0.3)
+  void _drawTargetSpot(Canvas canvas, Offset pos) {
+    final color = isTargetStrong ? const Color(0xFF10B981) : const Color(0xFF3B82F6);
+
+    // Soft outer ring
+    final outerRing = Paint()
+      ..color = color.withValues(alpha: 0.25)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.0;
-    canvas.drawCircle(pos, 22.0, ringPaint);
+      ..strokeWidth = 2.5;
+    canvas.drawCircle(pos, 18.0, outerRing);
 
-    final midRingPaint = Paint()
-      ..color = const Color(0xFF10B981).withValues(alpha: 0.6)
+    // Inner ring
+    final innerRing = Paint()
+      ..color = color.withValues(alpha: 0.70)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
-    canvas.drawCircle(pos, 14.0, midRingPaint);
+      ..strokeWidth = 1.8;
+    canvas.drawCircle(pos, 11.0, innerRing);
 
-    // Center star / target badge
-    final centerPaint = Paint()
-      ..color = const Color(0xFF10B981)
-      ..style = PaintingStyle.fill;
-    canvas.drawCircle(pos, 7.0, centerPaint);
-
-    final innerPaint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.fill;
-    canvas.drawCircle(pos, 2.5, innerPaint);
-  }
-
-  void _drawGuidanceLine(Canvas canvas, Offset userPos, Offset bestPos) {
-    final linePaint = Paint()
-      ..color = const Color(0xFF3B82F6).withValues(alpha: 0.65)
-      ..strokeWidth = 2.0
-      ..style = PaintingStyle.stroke;
-
-    // Draw dotted line between user and best spot
-    const double dashWidth = 5.0;
-    const double dashSpace = 4.0;
-    final totalDist = (bestPos - userPos).distance;
-    final unit = (bestPos - userPos) / totalDist;
-
-    double currentDist = 0.0;
-    while (currentDist < totalDist) {
-      final start = userPos + unit * currentDist;
-      final endDist = min(currentDist + dashWidth, totalDist);
-      final end = userPos + unit * endDist;
-      canvas.drawLine(start, end, linePaint);
-      currentDist += dashWidth + dashSpace;
-    }
+    // Center star / target dot
+    canvas.drawCircle(pos, 5.0, Paint()..color = color);
+    canvas.drawCircle(pos, 2.0, Paint()..color = Colors.white);
   }
 
   void _drawUserMarker(
       Canvas canvas, Offset pos, double headingDegrees, double scale) {
-    final headingRad = (headingDegrees) * (pi / 180.0);
+    final headingRad = headingDegrees * (pi / 180.0);
 
-    // Direction cone (FOV arc)
-    const coneAngle = 55.0 * (pi / 180.0);
-    const coneRadius = 26.0;
+    // Direction Field-of-View arc (FOV cone)
+    const coneAngle = 50.0 * (pi / 180.0);
+    const coneRadius = 28.0;
     final conePath = Path();
     conePath.moveTo(pos.dx, pos.dy);
     conePath.arcTo(
@@ -263,76 +315,68 @@ class RoomMapPainter extends CustomPainter {
     final conePaint = Paint()
       ..shader = RadialGradient(
         colors: [
-          const Color(0xFF3B82F6).withValues(alpha: 0.45),
+          const Color(0xFF3B82F6).withValues(alpha: 0.40),
           const Color(0xFF3B82F6).withValues(alpha: 0.0),
         ],
       ).createShader(Rect.fromCircle(center: pos, radius: coneRadius))
       ..style = PaintingStyle.fill;
     canvas.drawPath(conePath, conePaint);
 
-    // Pulse halo
+    // User outer halo
     canvas.drawCircle(
       pos,
-      12.0,
+      11.0,
       Paint()
-        ..color = const Color(0xFF3B82F6).withValues(alpha: 0.25)
+        ..color = const Color(0xFF3B82F6).withValues(alpha: 0.22)
         ..style = PaintingStyle.fill,
     );
 
-    // Solid user marker
+    // User center circle (Blue Google Maps style)
     canvas.drawCircle(
       pos,
-      6.5,
-      Paint()
-        ..color = const Color(0xFF2563EB)
-        ..style = PaintingStyle.fill,
+      7.0,
+      Paint()..color = const Color(0xFF2563EB),
     );
-
-    // White core
     canvas.drawCircle(
       pos,
       2.5,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.fill,
+      Paint()..color = Colors.white,
     );
 
-    // Direction pointer triangle on top of circle
-    final pointerTip = Offset(
-      pos.dx + 11.0 * sin(headingRad),
-      pos.dy - 11.0 * cos(headingRad),
+    // Crisp forward heading arrow tip
+    final tip = Offset(
+      pos.dx + 12.0 * sin(headingRad),
+      pos.dy - 12.0 * cos(headingRad),
     );
-    final pointerLeft = Offset(
-      pos.dx + 5.0 * sin(headingRad - 2.4),
-      pos.dy - 5.0 * cos(headingRad - 2.4),
+    final leftWing = Offset(
+      pos.dx + 6.0 * sin(headingRad - 2.5),
+      pos.dy - 6.0 * cos(headingRad - 2.5),
     );
-    final pointerRight = Offset(
-      pos.dx + 5.0 * sin(headingRad + 2.4),
-      pos.dy - 5.0 * cos(headingRad + 2.4),
+    final rightWing = Offset(
+      pos.dx + 6.0 * sin(headingRad + 2.5),
+      pos.dy - 6.0 * cos(headingRad + 2.5),
     );
 
-    final pointerPath = Path()
-      ..moveTo(pointerTip.dx, pointerTip.dy)
-      ..lineTo(pointerLeft.dx, pointerLeft.dy)
-      ..lineTo(pointerRight.dx, pointerRight.dy)
+    final arrowPath = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(leftWing.dx, leftWing.dy)
+      ..lineTo(rightWing.dx, rightWing.dy)
       ..close();
 
     canvas.drawPath(
-      pointerPath,
-      Paint()
-        ..color = const Color(0xFF2563EB)
-        ..style = PaintingStyle.fill,
+      arrowPath,
+      Paint()..color = const Color(0xFF2563EB),
     );
   }
 
   @override
   bool shouldRepaint(covariant RoomMapPainter oldDelegate) {
-    return oldDelegate.path.length != path.length ||
-        oldDelegate.samples.length != samples.length ||
-        oldDelegate.currentPosition != currentPosition ||
+    return oldDelegate.currentPosition != currentPosition ||
         oldDelegate.currentHeading != currentHeading ||
-        oldDelegate.bestSpot != bestSpot ||
-        oldDelegate.isGuideMode != isGuideMode ||
+        oldDelegate.path.length != path.length ||
+        oldDelegate.samples.length != samples.length ||
+        oldDelegate.targetSpot != targetSpot ||
+        oldDelegate.pulseValue != pulseValue ||
         oldDelegate.isDark != isDark;
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import '../models/app_settings.dart';
 import '../models/speed_sample.dart';
 
 class BestSpotResult {
@@ -8,6 +9,7 @@ class BestSpotResult {
   final double averageLatencyMs;
   final int sampleCount;
   final double score;
+  final bool isStrong;
 
   const BestSpotResult({
     required this.location,
@@ -15,11 +17,55 @@ class BestSpotResult {
     required this.averageLatencyMs,
     required this.sampleCount,
     required this.score,
+    this.isStrong = false,
   });
 }
 
 class BestSpotFinder {
   static const double clusterRadiusMeters = 1.2;
+
+  /// Finds the target spot for guidance:
+  /// - Points toward the nearest Strong spot (>= strongThresholdMbps)
+  /// - If no Strong spot exists, points toward the highest average spot
+  static BestSpotResult? findTargetSpot(
+    List<SpeedSample> samples,
+    Offset userPosition,
+    AppSettings settings,
+  ) {
+    if (samples.isEmpty) return null;
+
+    final strongSamples = samples
+        .where((s) => s.mbps >= settings.strongThresholdMbps)
+        .toList();
+
+    if (strongSamples.isNotEmpty) {
+      // Find nearest Strong spot to current user position
+      SpeedSample? nearest;
+      double minDistance = double.infinity;
+
+      for (final s in strongSamples) {
+        final d = distanceMeters(userPosition, Offset(s.x, s.y));
+        if (d < minDistance) {
+          minDistance = d;
+          nearest = s;
+        }
+      }
+
+      if (nearest != null) {
+        return BestSpotResult(
+          location: Offset(nearest.x, nearest.y),
+          averageMbps: nearest.mbps,
+          averageLatencyMs: nearest.latencyMs,
+          sampleCount: strongSamples.length,
+          score: nearest.mbps,
+          isStrong: true,
+        );
+      }
+    }
+
+    // Fall back to best spot overall
+    return findBestSpot(samples);
+  }
 
   /// Finds the best spot from recorded samples, weighting toward spots
   /// with multiple consistent samples.
@@ -33,6 +79,7 @@ class BestSpotFinder {
         averageLatencyMs: s.latencyMs,
         sampleCount: 1,
         score: s.mbps,
+        isStrong: s.mbps >= 25.0,
       );
     }
 
@@ -42,7 +89,6 @@ class BestSpotFinder {
     for (final sample in samples) {
       bool addedToExisting = false;
       for (final cluster in clusters) {
-        // Check distance to cluster centroid
         final centroidX =
             cluster.map((e) => e.x).reduce((a, b) => a + b) / cluster.length;
         final centroidY =
@@ -76,8 +122,6 @@ class BestSpotFinder {
       final avgX = cluster.fold<double>(0.0, (sum, s) => sum + s.x) / count;
       final avgY = cluster.fold<double>(0.0, (sum, s) => sum + s.y) / count;
 
-      // Weight multiplier: rewards spots that have multiple samples (up to +50% bonus)
-      // score = avgMbps * (1 + 0.12 * min(count - 1, 4))
       final confidenceBonus = 1.0 + (0.12 * min(count - 1, 4));
       final score = avgMbps * confidenceBonus;
 
@@ -89,6 +133,7 @@ class BestSpotFinder {
           averageLatencyMs: avgLatency,
           sampleCount: count,
           score: score,
+          isStrong: avgMbps >= 25.0,
         );
       }
     }
@@ -105,15 +150,14 @@ class BestSpotFinder {
   static double bearingDegrees(Offset from, Offset to) {
     final dx = to.dx - from.dx;
     final dy = to.dy - from.dy;
-    // dx is East, dy is North
     final rad = atan2(dx, dy);
     var deg = rad * (180.0 / pi);
     return (deg % 360 + 360) % 360;
   }
 
-  /// Returns the relative angle (-180..+180 or 0..360) from current heading to target bearing
-  /// 0° means target is directly straight ahead.
-  static double relativeAngleDegrees(double currentHeading, double targetBearing) {
+  /// Returns relative angle (-180..+180 or 0..360) from current heading to target bearing
+  static double relativeAngleDegrees(
+      double currentHeading, double targetBearing) {
     var diff = (targetBearing - currentHeading) % 360;
     if (diff < 0) diff += 360;
     return diff;

@@ -5,9 +5,7 @@ import '../services/best_spot_finder.dart';
 class GuidanceArrow extends StatelessWidget {
   final Offset userPosition;
   final double currentHeading;
-  final Offset bestSpot;
-  final double bestSpotMbps;
-  final double bestSpotLatency;
+  final BestSpotResult? targetSpot;
   final String Function(double) formatDistance;
   final bool isDark;
 
@@ -15,66 +13,67 @@ class GuidanceArrow extends StatelessWidget {
     super.key,
     required this.userPosition,
     required this.currentHeading,
-    required this.bestSpot,
-    required this.bestSpotMbps,
-    required this.bestSpotLatency,
+    required this.targetSpot,
     required this.formatDistance,
     this.isDark = true,
   });
 
   @override
   Widget build(BuildContext context) {
-    final distance = BestSpotFinder.distanceMeters(userPosition, bestSpot);
-    final bearing = BestSpotFinder.bearingDegrees(userPosition, bestSpot);
-    final relativeAngle =
-        BestSpotFinder.relativeAngleDegrees(currentHeading, bearing);
-
-    // Arrival threshold: 0.80 meters (~2.6 feet)
-    final bool hasArrived = distance <= 0.80;
-
-    if (hasArrived) {
+    if (targetSpot == null) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         decoration: BoxDecoration(
-          color: const Color(0xFF10B981).withValues(alpha: 0.15),
-          borderRadius: BorderRadius.circular(24),
+          color: isDark ? const Color(0xFF1E293B) : Colors.white,
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: const Color(0xFF10B981),
-            width: 2.0,
+            color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
           ),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF10B981).withValues(alpha: 0.25),
-              blurRadius: 18,
-              spreadRadius: 2,
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
             )
           ],
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: Row(
           children: [
-            const Icon(
-              Icons.check_circle_rounded,
-              size: 56,
-              color: Color(0xFF10B981),
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              "You're at the best spot!",
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF10B981),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF3B82F6).withValues(alpha: 0.15),
+                shape: BoxShape.circle,
               ),
-              textAlign: TextAlign.center,
+              child: const Icon(
+                Icons.radar_rounded,
+                color: Color(0xFF3B82F6),
+                size: 22,
+              ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              '${bestSpotMbps.toStringAsFixed(1)} Mbps  •  ${bestSpotLatency.toStringAsFixed(0)} ms latency',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: isDark ? Colors.white70 : Colors.black87,
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Keep walking to find a strong signal',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Walk around the room to sample different locations',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? Colors.white54 : Colors.black54,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -82,113 +81,193 @@ class GuidanceArrow extends StatelessWidget {
       );
     }
 
-    // Direction guidance string
-    String directionHint;
-    if (relativeAngle <= 25 || relativeAngle >= 335) {
-      directionHint = 'Straight ahead';
-    } else if (relativeAngle > 25 && relativeAngle < 160) {
-      directionHint = 'Turn right';
-    } else if (relativeAngle >= 160 && relativeAngle <= 200) {
-      directionHint = 'Turn around';
-    } else {
-      directionHint = 'Turn left';
+    final target = targetSpot!;
+    final distance = BestSpotFinder.distanceMeters(userPosition, target.location);
+    final bearing = BestSpotFinder.bearingDegrees(userPosition, target.location);
+    final relativeAngle =
+        BestSpotFinder.relativeAngleDegrees(currentHeading, bearing);
+
+    final bool hasArrived = distance <= 0.80;
+
+    if (hasArrived) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        decoration: BoxDecoration(
+          color: const Color(0xFF10B981).withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: const Color(0xFF10B981),
+            width: 2.0,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF10B981).withValues(alpha: 0.2),
+              blurRadius: 14,
+              spreadRadius: 1,
+            )
+          ],
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.check_circle_rounded,
+              size: 36,
+              color: Color(0xFF10B981),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    "You're at the best spot!",
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF10B981),
+                    ),
+                  ),
+                  Text(
+                    '${target.averageMbps.toStringAsFixed(1)} Mbps • ${target.averageLatencyMs.toStringAsFixed(0)} ms latency',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
     }
 
-    // Arrow rotation in radians: 0 is Up
+    // Direction Hint
+    String directionHint;
+    if (relativeAngle <= 25 || relativeAngle >= 335) {
+      directionHint = 'Ahead';
+    } else if (relativeAngle > 25 && relativeAngle < 160) {
+      directionHint = 'Right';
+    } else if (relativeAngle >= 160 && relativeAngle <= 200) {
+      directionHint = 'Behind';
+    } else {
+      directionHint = 'Left';
+    }
+
     final arrowRotationRad = relativeAngle * (pi / 180.0);
+    final isStrong = target.isStrong;
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF1E293B) : Colors.white,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
           color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.08),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
           )
         ],
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: Row(
         children: [
-          Text(
-            directionHint,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 14),
-          // Rotating Big Arrow
+          // Large Rotating Arrow
           Transform.rotate(
             angle: arrowRotationRad,
             child: Container(
-              width: 100,
-              height: 100,
+              width: 52,
+              height: 52,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF3B82F6), Color(0xFF2563EB)],
+                gradient: LinearGradient(
+                  colors: isStrong
+                      ? [const Color(0xFF10B981), const Color(0xFF059669)]
+                      : [const Color(0xFF3B82F6), const Color(0xFF2563EB)],
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: const Color(0xFF2563EB).withValues(alpha: 0.35),
-                    blurRadius: 18,
-                    offset: const Offset(0, 6),
+                    color: (isStrong
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFF2563EB))
+                        .withValues(alpha: 0.35),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
                   )
                 ],
               ),
               child: const Center(
                 child: Icon(
                   Icons.arrow_upward_rounded,
-                  size: 64,
+                  size: 32,
                   color: Colors.white,
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 16),
-          // Distance
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(
-                formatDistance(distance),
-                style: TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.w800,
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+          const SizedBox(width: 14),
+          // Distance & Direction
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      formatDistance(distance),
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: (isDark
+                                ? Colors.white12
+                                : const Color(0xFFF1F5F9)),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        directionHint,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isDark
+                              ? const Color(0xFF94A3B8)
+                              : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'away',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500,
-                  color: isDark ? Colors.white54 : Colors.black54,
+                const SizedBox(height: 2),
+                Text(
+                  isStrong
+                      ? 'Target: ${target.averageMbps.toStringAsFixed(1)} Mbps (Strong)'
+                      : 'Best so far: ${target.averageMbps.toStringAsFixed(1)} Mbps • Keep walking',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: isStrong
+                        ? const Color(0xFF10B981)
+                        : (isDark ? Colors.white54 : Colors.black54),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Target: ${bestSpotMbps.toStringAsFixed(1)} Mbps',
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF10B981),
+              ],
             ),
           ),
         ],

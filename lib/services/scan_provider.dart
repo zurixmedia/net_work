@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import '../models/app_settings.dart';
 import '../models/scan_session.dart';
 import '../models/speed_sample.dart';
@@ -36,13 +37,19 @@ class ScanProvider extends ChangeNotifier {
   bool _isMeasuring = false;
   bool get isMeasuring => _isMeasuring;
 
+  BestSpotResult? _targetSpot;
+  BestSpotResult? get targetSpot => _targetSpot;
+
   BestSpotResult? _bestSpot;
   BestSpotResult? get bestSpot => _bestSpot;
+
+  // User presence in strong area
+  bool _isUserInStrongArea = false;
+  bool get isUserInStrongArea => _isUserInStrongArea;
 
   ScanSession? _lastSavedSession;
   ScanSession? get lastSavedSession => _lastSavedSession;
 
-  // Guide mode state
   bool _isGuideMode = false;
   bool get isGuideMode => _isGuideMode;
 
@@ -75,6 +82,7 @@ class ScanProvider extends ChangeNotifier {
     _settings = newSettings;
     pdrService.stepLengthMeters = newSettings.stepLengthMeters;
     storageService.saveSettings(newSettings);
+    _updateTargetSpot();
     notifyListeners();
   }
 
@@ -87,15 +95,20 @@ class ScanProvider extends ChangeNotifier {
     _isGuideMode = false;
     _scanStartTime = DateTime.now();
     _samples.clear();
+    _targetSpot = null;
     _bestSpot = null;
+    _isUserInStrongArea = false;
     _stepsSinceLastSample = 0;
     _currentMbps = 0.0;
     _currentLatency = 0.0;
+    speedService.resetMovingAverage();
 
     pdrService.startTracking();
     _pdrSubscription?.cancel();
     _pdrSubscription = pdrService.stateStream.listen((state) {
       _pdrState = state;
+      _checkStrongAreaPresence();
+      _updateTargetSpot();
       notifyListeners();
     });
 
@@ -107,14 +120,14 @@ class ScanProvider extends ChangeNotifier {
       }
     });
 
-    // Start timer for sample interval (e.g. every 3 seconds)
+    // Run continuous tests in background every ~2 seconds while active
     _intervalTimer?.cancel();
     _intervalTimer = Timer.periodic(
       Duration(seconds: _settings.sampleIntervalSeconds),
       (_) => _triggerSpeedSample(),
     );
 
-    // Initial immediate sample at origin
+    // Initial immediate sample
     _triggerSpeedSample();
     notifyListeners();
   }
@@ -126,18 +139,28 @@ class ScanProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final sample = await speedService.sampleAt(
-        _pdrState.position.dx,
-        _pdrState.position.dy,
-      );
+      final testResult = await speedService.measureNetworkSpeed();
 
       if (_isScanning) {
+        // Attach sample to position at the moment the test finished
+        final samplePos = _pdrState.position;
+        final sample = SpeedSample(
+          x: samplePos.dx,
+          y: samplePos.dy,
+          mbps: testResult.mbps,
+          latencyMs: testResult.latencyMs,
+          timestamp: testResult.timestamp,
+          rssiDbm: testResult.rssiDbm,
+          connectionType: testResult.connectionType,
+        );
+
         _samples.add(sample);
         _currentMbps = sample.mbps;
         _currentLatency = sample.latencyMs;
 
-        // Recalculate best spot
         _bestSpot = BestSpotFinder.findBestSpot(_samples);
+        _updateTargetSpot();
+        _checkStrongAreaPresence();
       }
     } catch (e) {
       debugPrint('Trigger sample error: $e');
@@ -147,14 +170,59 @@ class ScanProvider extends ChangeNotifier {
     }
   }
 
-  /// Recalibrate position to a known point (e.g. origin or room corner)
-  /// to honestly handle dead reckoning sensor drift
+  void _checkStrongAreaPresence() {
+    if (_samples.isEmpty) {
+      if (_isUserInStrongArea) {
+        _isUserInStrongArea = false;
+        notifyListeners();
+      }
+      return;
+    }
+
+    final pos = _pdrState.position;
+    bool foundNearbyStrong = false;
+
+    for (final s in _samples) {
+      if (s.mbps >= _settings.strongThresholdMbps) {
+        final dist = BestSpotFinder.distanceMeters(pos, Offset(s.x, s.y));
+        if (dist <= 1.1) {
+          foundNearbyStrong = true;
+          break;
+        }
+      }
+    }
+
+    if (foundNearbyStrong != _isUserInStrongArea) {
+      _isUserInStrongArea = foundNearbyStrong;
+      if (_isUserInStrongArea) {
+        // Light haptic tap when entering a strong area
+        HapticFeedback.lightImpact();
+      }
+      notifyListeners();
+    }
+  }
+
+  void _updateTargetSpot() {
+    _targetSpot = BestSpotFinder.findTargetSpot(
+      _samples,
+      _pdrState.position,
+      _settings,
+    );
+  }
+
+  /// Recalibrate position to a known point (e.g. corner or origin)
   void recalibratePosition({Offset target = Offset.zero}) {
     pdrService.recalibrate(targetPosition: target);
   }
 
-  /// Manually trigger a step or simulate walking
+  /// Step forward in current heading
   void simulateStep({double? headingDegrees}) {
+    pdrService.recordStep(headingDegrees: headingDegrees);
+  }
+
+  /// Walk in specific compass direction (0=N, 90=E, 180=S, 270=W)
+  void walkDirection(double headingDegrees) {
+    pdrService.updateHeadingManually(headingDegrees);
     pdrService.recordStep(headingDegrees: headingDegrees);
   }
 
@@ -165,11 +233,12 @@ class ScanProvider extends ChangeNotifier {
   void setGuideMode(bool enabled) {
     _isGuideMode = enabled;
     if (enabled && !pdrService.state.isTracking) {
-      // Keep tracking position and compass for live guidance
       pdrService.startTracking(initialPosition: _pdrState.position);
       _pdrSubscription?.cancel();
       _pdrSubscription = pdrService.stateStream.listen((state) {
         _pdrState = state;
+        _updateTargetSpot();
+        _checkStrongAreaPresence();
         notifyListeners();
       });
     }
@@ -215,6 +284,7 @@ class ScanProvider extends ChangeNotifier {
     );
     _isScanning = false;
     _isGuideMode = false;
+    _updateTargetSpot();
     notifyListeners();
   }
 

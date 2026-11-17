@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'app_settings.dart';
 
 class SpeedSample {
   final double x; // meters from origin
@@ -39,45 +40,41 @@ class SpeedSample {
         connectionType: json['connectionType'] as String? ?? 'wifi',
       );
 
-  /// Returns a normalized score between 0.0 (very poor) and 1.0 (excellent)
-  /// Using a realistic logarithmic scale for network speeds up to 100 Mbps
-  double get normalizedScore {
-    if (mbps <= 0) return 0.0;
-    if (mbps >= 100) return 1.0;
-    // Fast curve: 5Mbps -> ~0.15, 20Mbps -> ~0.45, 50Mbps -> ~0.75, 100Mbps -> 1.0
-    if (mbps <= 15) {
-      return (mbps / 15.0) * 0.35;
-    } else if (mbps <= 45) {
-      return 0.35 + ((mbps - 15) / 30.0) * 0.35;
-    } else {
-      return 0.70 + ((mbps - 45) / 55.0) * 0.30;
+  SpeedTier getTier(AppSettings settings) => settings.getTier(mbps);
+
+  /// Color representing speed tier
+  Color tierColor(AppSettings settings) {
+    final tier = getTier(settings);
+    switch (tier) {
+      case SpeedTier.weak:
+        return const Color(0xFFEF4444); // Red 500
+      case SpeedTier.ok:
+        return const Color(0xFFF59E0B); // Amber 500
+      case SpeedTier.strong:
+        return const Color(0xFF10B981); // Emerald 500
     }
   }
 
-  /// Color representing speed quality: Red (slow) -> Amber/Yellow (medium) -> Emerald/Green (fast)
-  Color get qualityColor {
-    final score = normalizedScore;
-    if (score < 0.4) {
-      // Red to Orange
-      return Color.lerp(
-        const Color(0xFFEF4444), // Red 500
-        const Color(0xFFF59E0B), // Amber 500
-        score / 0.4,
-      )!;
-    } else if (score < 0.7) {
-      // Orange to Lime
-      return Color.lerp(
-        const Color(0xFFF59E0B),
-        const Color(0xFF84CC16), // Lime 500
-        (score - 0.4) / 0.3,
-      )!;
+  /// Normalized score between 0.0 and 1.0
+  double get normalizedScore {
+    if (mbps <= 0) return 0.0;
+    if (mbps >= 100) return 1.0;
+    if (mbps <= 10) {
+      return (mbps / 10.0) * 0.33;
+    } else if (mbps <= 25) {
+      return 0.33 + ((mbps - 10) / 15.0) * 0.33;
     } else {
-      // Lime to Vibrant Emerald Green
-      return Color.lerp(
-        const Color(0xFF84CC16),
-        const Color(0xFF10B981), // Emerald 500
-        (score - 0.7) / 0.3,
-      )!;
+      return 0.66 + ((mbps - 25) / 75.0) * 0.34;
+    }
+  }
+
+  Color get qualityColor {
+    if (mbps < 10) {
+      return const Color(0xFFEF4444);
+    } else if (mbps < 25) {
+      return const Color(0xFFF59E0B);
+    } else {
+      return const Color(0xFF10B981);
     }
   }
 }
