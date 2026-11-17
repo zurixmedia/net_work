@@ -190,7 +190,7 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     Switch(
                       value: settings.isDarkMode,
-                      activeColor: const Color(0xFF3B82F6),
+                      activeTrackColor: const Color(0xFF3B82F6),
                       onChanged: (val) {
                         provider.updateSettings(
                           settings.copyWith(isDarkMode: val),

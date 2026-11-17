@@ -53,7 +53,7 @@ class ScanScreen extends StatelessWidget {
   }
 
   Future<void> _handleStopScan(BuildContext context, ScanProvider provider) async {
-    final session = await provider.stopScan();
+    await provider.stopScan();
     if (!context.mounted) return;
 
     Navigator.of(context).pushReplacement(
@@ -239,7 +239,7 @@ class ScanScreen extends StatelessWidget {
                     _buildStatCol(
                       'Steps',
                       '${pdrState.stepCount}',
-                      Icons.footprint_rounded,
+                      Icons.directions_walk_rounded,
                       isDark,
                     ),
                     _buildStatCol(
