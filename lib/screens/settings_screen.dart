@@ -21,6 +21,107 @@ class SettingsScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         children: [
+          // Section: Signal Thresholds
+          _buildSectionHeader('SIGNAL THRESHOLDS', isDark),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: _boxDecoration(isDark),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Weak Threshold',
+                      style:
+                          TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444).withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '< ${settings.weakThresholdMbps.toStringAsFixed(0)} Mbps',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFFEF4444),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: settings.weakThresholdMbps,
+                  min: 5.0,
+                  max: 20.0,
+                  divisions: 15,
+                  activeColor: const Color(0xFFEF4444),
+                  onChanged: (val) {
+                    if (val < settings.strongThresholdMbps) {
+                      provider.updateSettings(
+                        settings.copyWith(
+                          weakThresholdMbps:
+                              double.parse(val.toStringAsFixed(0)),
+                        ),
+                      );
+                    }
+                  },
+                ),
+                const Divider(height: 24),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Strong Threshold',
+                      style:
+                          TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '≥ ${settings.strongThresholdMbps.toStringAsFixed(0)} Mbps',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF10B981),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: settings.strongThresholdMbps,
+                  min: 15.0,
+                  max: 60.0,
+                  divisions: 45,
+                  activeColor: const Color(0xFF10B981),
+                  onChanged: (val) {
+                    if (val > settings.weakThresholdMbps) {
+                      provider.updateSettings(
+                        settings.copyWith(
+                          strongThresholdMbps:
+                              double.parse(val.toStringAsFixed(0)),
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+
           // Section: Dead Reckoning (PDR)
           _buildSectionHeader('POSITION TRACKING (PDR)', isDark),
           Container(
@@ -97,7 +198,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Trigger a lightweight download test (~500 KB) periodically.',
+                  'Trigger background speed test continuously while moving.',
                   style: TextStyle(
                     fontSize: 12,
                     color: isDark ? Colors.white54 : Colors.black54,
@@ -106,8 +207,8 @@ class SettingsScreen extends StatelessWidget {
                 const SizedBox(height: 12),
                 SegmentedButton<int>(
                   segments: const [
-                    ButtonSegment(value: 2, label: Text('2 sec')),
-                    ButtonSegment(value: 3, label: Text('3 sec (Def)')),
+                    ButtonSegment(value: 2, label: Text('2 sec (Fast)')),
+                    ButtonSegment(value: 3, label: Text('3 sec')),
                     ButtonSegment(value: 5, label: Text('5 sec')),
                   ],
                   selected: {settings.sampleIntervalSeconds},
